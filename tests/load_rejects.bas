@@ -72,5 +72,31 @@ msg$ = ERRMSG$
 RESUME NEXT
 done:
 
+REM A misspelled or misplaced clause stops LOAD before anything is loaded
+msg$ = ""
+ON ERROR GOTO bad_clause
+LOAD CSV "data/rejects.csv" CREATE TABLE typo1 REJECT INTO bad9 OPTIONS "header=true"
+IF INSTR(msg$, "Did you mean REJECTS INTO?") = 0 THEN ERROR 1, "REJECT message: " + msg$
+LOAD CSV "data/rejects.csv" CREATE TABLE typo2 OPTIONS "header=true" VALIDATE email WITH has_at REJECT INTO bad9
+IF INSTR(msg$, "Did you mean REJECTS INTO?") = 0 THEN ERROR 1, "REJECT after VALIDATE: " + msg$
+LOAD CSV "data/rejects.csv" CREATE TABLE typo3 OPTIONS "header=true" VALIDTE email WITH has_at
+IF INSTR(msg$, "Unexpected 'VALIDTE' in LOAD") = 0 THEN ERROR 1, "misspelled clause: " + msg$
+LOAD CSV "data/rejects.csv" CREATE TABLE typo4 VALIDATE email WITH has_at OPTIONS "header=true"
+IF INSTR(msg$, "OPTIONS must come before") = 0 THEN ERROR 1, "OPTIONS after VALIDATE: " + msg$
+LOAD CSV "data/rejects.csv" CREATE TABLE typo5 USING SCHEMA "data/schema_cols.json" REJECTS INTO bad9
+IF INSTR(msg$, "not supported with USING SCHEMA") = 0 THEN ERROR 1, "REJECTS after USING SCHEMA: " + msg$
+ON ERROR GOTO 0
+GOTO clauses_checked
+bad_clause:
+msg$ = ERRMSG$
+RESUME NEXT
+clauses_checked:
+IF (SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'typo%' OR name = 'bad9') <> 0 THEN ERROR 1, "a refused LOAD created a table"
+
+REM A LOAD can still end at a colon or before ELSE
+LOAD CSV "data/rejects.csv" CREATE TABLE colon_ok OPTIONS "header=true" : n = (SELECT COUNT(*) FROM colon_ok)
+IF n <> 5 THEN ERROR 1, "LOAD followed by a colon"
+IF n > 0 THEN LOAD CSV "data/rejects.csv" CREATE TABLE else_ok OPTIONS "header=true" ELSE ERROR 1, "IF ... ELSE"
+IF (SELECT COUNT(*) FROM else_ok) <> 5 THEN ERROR 1, "LOAD before ELSE"
 PRINT "load_rejects: all checks passed"
 REM EXPECT: load_rejects: all checks passed

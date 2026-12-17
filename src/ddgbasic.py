@@ -11451,7 +11451,22 @@ class Interpreter:
                 self._error(f"Schema file not found: {schema_file}")
             except Exception as e:
                 self._error(f"Error reading schema file: {e}")
-                
+            self._parse_load_rejects_clause(dest_info)   # refused just below, before anything runs
+
+        # The whole statement is read before anything runs: a misspelled or misplaced clause
+        # must stop the LOAD, not load with the clauses read so far and fail on the rest
+        tok = self._current_token()
+        if tok is not None and tok[0] not in ('NEWLINE', 'COLON', 'ELSE'):
+            word = str(tok[1]).upper()
+            if word == 'REJECT':
+                self._error("REJECT INTO is not a LOAD clause. Did you mean REJECTS INTO?")
+            if word == 'OPTIONS':
+                self._error("OPTIONS must come before the TRANSFORM and VALIDATE clauses in LOAD.")
+            if schema is not None:
+                self._error(f"Unexpected '{tok[1]}' after USING SCHEMA: it must be the last clause of LOAD.")
+            self._error(f"Unexpected '{tok[1]}' in LOAD: expected REJECTS INTO, OPTIONS, TRANSFORM, VALIDATE, "
+                        f"USING SCHEMA or the end of the statement.")
+
         if dest_info['rejects']:
             if str(options.get('normalize', 'false')).lower() in ['true', '1', 'y']:
                 self._error("REJECTS INTO is not supported with normalize=true.")

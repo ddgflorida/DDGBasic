@@ -75,6 +75,8 @@ The clauses must appear in this order:
 5. **TRANSFORM / VALIDATE**: zero or more clauses (see [5.9](#59-transform--validate--with-fn-clauses)).
 6. **USING SCHEMA**: optional, and only used by `LOAD CSV` (see [5.11](#511-load-csv--using-schema)).
 
+`LOAD` reads the whole statement before it runs. A misspelled or misplaced clause is an error and nothing is loaded: `REJECT INTO` gives `REJECT INTO is not a LOAD clause. Did you mean REJECTS INTO?`, `OPTIONS` after a `VALIDATE` clause gives `OPTIONS must come before the TRANSFORM and VALIDATE clauses in LOAD.`, and any other unknown word gives `Unexpected 'word' in LOAD: ...`. The statement can be followed by `:` and another statement, or by `ELSE` in a single-line `IF`.
+
 A `LOAD` statement must be on one logical line. To split it across physical lines, end each line with the `_` continuation character (Chapter 1):
 
 ```basic
