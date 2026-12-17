@@ -183,10 +183,10 @@ These are every key the `LOAD` extractors and pipeline read. Unknown keys are ig
 
 | Key | Formats | Default | Meaning |
 |---|---|---|---|
-| `header` | CSV | `auto` | `true`/`1`/`y` means the first row (after `skip`) holds column names. Any other value except `auto` means no header, and columns are named `C1`, `C2`, .... `auto` uses Python's `csv.Sniffer().has_header()` on the first 5 lines. |
+| `header` | CSV | `auto` | `true`/`1`/`y` means the first row (after `skip`) holds column names. Any other value except `auto` means no header, and columns are named `C1`, `C2`, .... `auto` uses Python's `csv.Sniffer().has_header()` on the first 5 lines. That guess can miss a header row when every column holds text; when it finds none, `LOAD` prints `Note: no header row found in 'f', so the columns are named C1 to Cn. ...`. Give `header=true` for a file that has a header. |
 | `header` | EXCEL, HTML | `true` | The first row holds column names. See [5.5.8](#558-load-excel) and [5.5.7](#557-load-html) for what happens with `false`. |
 | `delimiter` | CSV | `auto` | The field separator. `auto` sniffs the first 8 KB for a comma, semicolon, tab or pipe, and falls back to `,`. |
-| `encoding` | CSV, FIXED, TEXT, JSON, JSONL, HTML | `utf-8` | The Python codec name, for example `latin-1` or `cp1252`. TEXT opens with `errors='replace'`. The others fail on bad bytes. |
+| `encoding` | CSV, FIXED, TEXT, JSON, JSONL, HTML | `utf-8` | The Python codec name, for example `latin-1` or `cp1252`. TEXT opens with `errors='replace'`. The others fail on bad bytes. With `utf-8`, a byte-order mark at the start of the file (Excel and Notepad write one on Windows) is skipped, so it does not become part of the first column's name. |
 | `skip` | all except HTML | `0` | Physical lines to skip before reading. For JSON, XML and PARQUET it is the number of records to skip. For EXCEL it is the number of sheet rows. |
 | `limit` | all except HTML | `-1` (no limit) | The maximum number of data records to read. |
 | `fields` | CSV, EXCEL, JSONL | none | Column selection and renaming (see [5.6](#56-column-selection-and-renaming-fields)). |
@@ -712,7 +712,7 @@ LOAD CSV "dates.csv" CREATE TABLE d OPTIONS "header=true, transform=joined:date(
 validate=col:RULE[:RULE...];col:RULE...
 ```
 
-Column names here are case-insensitive and refer to the final column names. Rule names are case-insensitive. Rules run in order. Only `REQUIRED` looks at empty values; every other rule ignores an empty value.
+Column names here are case-insensitive and refer to the final column names. A rule for a column that does not exist checks nothing, so `LOAD` prints `Warning: validate= rule for column 'x' will have no effect because there is no such column. The columns are: ...`. Rule names are case-insensitive. Rules run in order. Only `REQUIRED` looks at empty values; every other rule ignores an empty value.
 
 | Rule | Fails when |
 |---|---|
@@ -752,7 +752,7 @@ Validation failed on line 5: Column 'email' value 'al@x' does not match pattern 
 | Variable | Content |
 |---|---|
 | `rec` | A hash of the current row, keyed by the final column names. |
-| `physical_line_num` | The source line or row number. |
+| `physical_line_num` | The source line or row number, counting the lines `skip=` skips. |
 | `logical_line_num` | The data-record number, starting at 1. |
 
 The script can change fields (`rec.name = ...`). Setting `rec.is_valid = 0` rejects the row. After the script runs, the row is rebuilt from `rec` in column order, so keys added to `rec` are not stored. The three variables are deleted afterwards. An unknown or non-string variable gives `PROCESS_BY variable 'x' not found or not a string.`
@@ -799,6 +799,7 @@ VALIDATE  ROW    WITH fn      ' fn(row_hash)  -> falsy drops the row
 - Any number of clauses can be combined, in any order. When several `TRANSFORM` or `VALIDATE` clauses name the same column, the last one wins.
 - `ROW` clauses are applied in the order written. Each `TRANSFORM ROW` receives the hash returned by the previous one. A `TRANSFORM ROW` function that returns something other than a hash gives the error `function must return a hash`.
 - Function names are checked when the statement is parsed. An unknown name gives `TRANSFORM qty WITH: unknown function 'nofn'.` and nothing is loaded.
+- A clause for a column that does not exist does nothing, and prints `Warning: VALIDATE x WITH FN will have no effect because there is no such column. The columns are: ...`.
 - Rows rejected by `VALIDATE ... WITH` are dropped **silently**. No message is printed. Add `REJECTS INTO` to keep them ([5.10](#510-the-load-pipeline-and-rejected-rows)).
 - Values returned from BASIC functions keep their BASIC types. A number returned by a transform is stored as a float, so `75000` is stored as `75000.0` in a TEXT column.
 
@@ -1234,7 +1235,7 @@ These loops bind each record of a file to the loop variable and run the body onc
 Behaviour common to all four loops:
 
 - The filename must be a string, or the loop fails with `FOR...IN X requires a string filename.`
-- Files are opened as UTF-8. Only the CSV loop takes an `encoding` option.
+- Files are opened as UTF-8. Only the CSV loop takes an `encoding` option, and it skips a byte-order mark at the start of the file.
 - The system variable `RECNO` holds the record number inside the loop, counting from 1.
 - `EXIT FOR` leaves the loop (Chapter 2).
 - When the loop ends, the loop variable is restored to its earlier value, or deleted if it did not exist before, and `RECNO` is restored to the value it had before the loop (so an outer loop's `RECNO` comes back), or deleted.

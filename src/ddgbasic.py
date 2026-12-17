@@ -9914,11 +9914,18 @@ class Interpreter:
                 i = end
         return parsed_options
      
+    @staticmethod
+    def _read_encoding(options):
+        # UTF-8 files are read as utf-8-sig, so the byte-order mark that Excel and
+        # Notepad write on Windows is not taken as part of the first column's name
+        encoding = options.get('encoding', 'utf-8')
+        return 'utf-8-sig' if str(encoding).lower().replace('_', '-') in ('utf-8', 'utf8') else encoding
+
     def _csv_extractor(self, filename, options):
         """
         Extractor for CSV files. Yields headers first, then a dict for each data row.
         """
-        with open(filename, 'r', newline='', encoding=options.get('encoding', 'utf-8')) as infile:
+        with open(filename, 'r', newline='', encoding=self._read_encoding(options)) as infile:
             # Handle delimiter sniffing
             delimiter = options.get('delimiter', 'auto')
             if delimiter == 'auto':
@@ -9968,6 +9975,9 @@ class Interpreter:
                 try:
                     first_row = next(reader)
                     headers = [f"C{i+1}" for i in range(len(first_row))]
+                    if header_option == 'auto':
+                        print(f"Note: no header row found in '{filename}', so the columns are named C1 to C{len(headers)}. "
+                              f"If the first line holds column names, add header=true to OPTIONS.", file=sys.stderr)
                     # Since we consumed the first row, we need to manually yield it later
                     # A cleaner way is to combine generators, but this is simpler for now.
                     # We'll reset and re-read, which is slightly inefficient but robust.
@@ -9992,7 +10002,7 @@ class Interpreter:
                 yield {
                     'type': 'data',
                     'data': row,
-                    'physical_line_num': reader.line_num,
+                    'physical_line_num': reader.line_num + skip,   # the reader starts after the skipped lines
                     'logical_line_num': row_num + 1
                 }
                 row_num += 1
@@ -10282,7 +10292,7 @@ class Interpreter:
 
         # --- 2. Open file and yield each data row ---
         try:
-            with open(filename, 'r', encoding=options.get('encoding', 'utf-8')) as infile:
+            with open(filename, 'r', encoding=self._read_encoding(options)) as infile:
                 skip = int(options.get('skip', 0))
                 for _ in range(skip):
                     next(infile)
@@ -10323,7 +10333,7 @@ class Interpreter:
             sample_size = int(options.get('samplesize', 1000))
             headers = []
             seen_keys = set()
-            with open(filename, 'r', encoding=options.get('encoding', 'utf-8')) as infile:
+            with open(filename, 'r', encoding=self._read_encoding(options)) as infile:
                 for i, line in enumerate(infile):
                     if i >= sample_size:
                         break
@@ -10343,7 +10353,7 @@ class Interpreter:
             yield {'type': 'headers', 'data': headers}
 
             # --- 2. Open file again and yield each data row ---
-            with open(filename, 'r', encoding=options.get('encoding', 'utf-8')) as infile:
+            with open(filename, 'r', encoding=self._read_encoding(options)) as infile:
                 skip = int(options.get('skip', 0))
                 for _ in range(skip):
                     next(infile)
@@ -10405,7 +10415,7 @@ class Interpreter:
             yield {'type': 'headers', 'data': headers}
 
             # --- 2. Open file and yield each data row ---
-            with open(filename, 'r', encoding=options.get('encoding', 'utf-8'), errors='replace') as infile:
+            with open(filename, 'r', encoding=self._read_encoding(options), errors='replace') as infile:
                 skip = int(options.get('skip', 0))
                 for _ in range(skip):
                     next(infile)
@@ -10473,7 +10483,7 @@ class Interpreter:
                     return # Stop the generator if download fails
             # <<< END NEW LOGIC >>>
 
-            with open(file_to_process, 'r', encoding=options.get('encoding', 'utf-8')) as infile:
+            with open(file_to_process, 'r', encoding=self._read_encoding(options)) as infile:
                 soup = BeautifulSoup(infile, 'lxml')
 
             element_type = options.get('element_type', 'TABLES').upper()
@@ -10676,7 +10686,7 @@ class Interpreter:
         from a sample of the data to create a consistent set of headers.
         """
         try:
-            with open(filename, 'r', encoding=options.get('encoding', 'utf-8')) as infile:
+            with open(filename, 'r', encoding=self._read_encoding(options)) as infile:
                 data = json.load(infile)
 
             # Handle the new record_path option to dive into a nested structure
@@ -10910,6 +10920,13 @@ class Interpreter:
                     # Exclude global rules like 'trimall' from this check
                     if col_name not in final_header_set and col_name not in ['trimall', 'upperall', 'lowerall', 'properall']:
                         print(f"Warning: TRANSFORM rule for column '{col_name}' will have no effect because no such column exists in the final field list.", file=sys.stderr)
+            # A rule for a missing column would check nothing: no row would be rejected
+            final_header_set = {h.lower() for h in final_headers}
+            missing_rules = [f"validate= rule for column '{c.strip()}'" for c in validation_rules if c.strip().lower() not in final_header_set]
+            missing_rules += [f"TRANSFORM {c} WITH {fn}" for c, fn in udf_transforms.items() if c not in final_header_set]
+            missing_rules += [f"VALIDATE {c} WITH {fn}" for c, fn in udf_validates.items() if c not in final_header_set]
+            for rule in missing_rules:
+                print(f"Warning: {rule} will have no effect because there is no such column. The columns are: {', '.join(final_headers)}.", file=sys.stderr)
 
 
             # --- Prepare script from options ---
@@ -11905,7 +11922,7 @@ class Interpreter:
         original_value = self.variables.get(loop_var_name)
 
         try:
-            with open(os.path.expanduser(filename), 'r', newline='', encoding=options.get('encoding', 'utf-8')) as infile:
+            with open(os.path.expanduser(filename), 'r', newline='', encoding=self._read_encoding(options)) as infile:
                 for _ in range(skip):
                     if not infile.readline():
                         break
